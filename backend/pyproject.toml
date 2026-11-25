@@ -1,0 +1,31 @@
+[project]
+name = "creatorpulse-backend"
+version = "1.0.0"
+description = "CreatorPulse social media analytics API"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+markers = [
+    "integration: tests that exercise the API end-to-end against a database",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning:apscheduler.*",
+]
+
+[tool.coverage.run]
+source = ["app"]
+omit = ["app/worker.py"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "C4", "SIM"]
+ignore = ["B008", "S101", "S105", "S106", "S311", "UP042"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
