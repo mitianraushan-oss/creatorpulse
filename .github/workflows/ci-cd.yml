@@ -1,0 +1,195 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+
+jobs:
+  backend:
+    name: Backend lint, migrations & tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: creatorpulse
+          POSTGRES_PASSWORD: creatorpulse
+          POSTGRES_DB: creatorpulse
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U creatorpulse"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - name: Migrations apply cleanly and match the models (PostgreSQL)
+        env:
+          DATABASE_URL: postgresql+psycopg://creatorpulse:creatorpulse@localhost:5432/creatorpulse
+        run: |
+          alembic upgrade head
+          alembic check
+          alembic downgrade base
+      - run: pytest --cov --cov-report=term --cov-report=xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.xml
+
+  frontend:
+    name: Frontend lint, typecheck & build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  docker:
+    name: Docker images build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: backend
+          push: false
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          push: false
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+  deploy:
+    name: Deploy to Azure Container Apps
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # OIDC federation with Azure (no long-lived credentials)
+    env:
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      ACR_NAME: ${{ vars.ACR_NAME }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Write deployment parameters
+        env:
+          POSTGRES_ADMIN_PASSWORD: ${{ secrets.POSTGRES_ADMIN_PASSWORD }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY }}
+          TOKEN_ENCRYPTION_KEYS: ${{ secrets.TOKEN_ENCRYPTION_KEYS }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          META_APP_ID: ${{ vars.META_APP_ID }}
+          META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          SMTP_USERNAME: ${{ vars.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_FROM_EMAIL: ${{ vars.ALERT_FROM_EMAIL }}
+        run: |
+          # Secrets go into a temp parameters file instead of the command line (keeps them out of process lists/logs).
+          python3 - <<'PY'
+          import json, os
+          names = {
+              "postgresAdminPassword": "POSTGRES_ADMIN_PASSWORD", "jwtSecretKey": "JWT_SECRET_KEY",
+              "tokenEncryptionKeys": "TOKEN_ENCRYPTION_KEYS", "openaiApiKey": "OPENAI_API_KEY",
+              "googleClientId": "GOOGLE_CLIENT_ID", "googleClientSecret": "GOOGLE_CLIENT_SECRET",
+              "metaAppId": "META_APP_ID", "metaAppSecret": "META_APP_SECRET", "smtpHost": "SMTP_HOST",
+              "smtpUsername": "SMTP_USERNAME", "smtpPassword": "SMTP_PASSWORD", "alertFromEmail": "ALERT_FROM_EMAIL",
+          }
+          params = {k: {"value": os.environ[v]} for k, v in names.items() if os.environ.get(v)}
+          params["acrName"] = {"value": os.environ["ACR_NAME"]}
+          params["imageTag"] = {"value": os.environ["IMAGE_TAG"]}
+          path = os.path.join(os.environ["RUNNER_TEMP"], "params.json")
+          with open(path, "w") as f:
+              json.dump({"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+                         "contentVersion": "1.0.0.0", "parameters": params}, f)
+          PY
+
+      - name: Provision shared infrastructure (registry, database, environment)
+        run: |
+          az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file infra/azure/main.bicep \
+            --parameters @"$RUNNER_TEMP/params.json" deployApps=false \
+            --name "infra-${{ github.run_number }}"
+
+      - name: Build and push images
+        run: |
+          az acr login --name "$ACR_NAME"
+          REGISTRY="$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)"
+          docker build -t "$REGISTRY/creatorpulse-api:$IMAGE_TAG" backend
+          docker build -t "$REGISTRY/creatorpulse-web:$IMAGE_TAG" frontend
+          docker push "$REGISTRY/creatorpulse-api:$IMAGE_TAG"
+          docker push "$REGISTRY/creatorpulse-web:$IMAGE_TAG"
+
+      - name: Deploy container apps
+        id: deploy
+        run: |
+          WEB_URL=$(az deployment group create \
+            --resource-group "$RESOURCE_GROUP" \
+            --template-file infra/azure/main.bicep \
+            --parameters @"$RUNNER_TEMP/params.json" deployApps=true \
+            --name "apps-${{ github.run_number }}" \
+            --query properties.outputs.webUrl.value -o tsv)
+          echo "web_url=$WEB_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "${{ steps.deploy.outputs.web_url }}/login" > /dev/null; then echo "Healthy"; exit 0; fi
+            sleep 10
+          done
+          echo "Deployment did not become healthy" && exit 1
+
+      - name: Clean up parameters
+        if: always()
+        run: rm -f "$RUNNER_TEMP/params.json"
