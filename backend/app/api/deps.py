@@ -16,6 +16,10 @@ from app.integrations.factory import (
     default_client_factory,
     default_oauth_factory,
 )
+from app.integrations.http import ApiHttpClient
+from app.integrations.instagram import business_discovery
+from app.integrations.meta_common import MetaGraphClient
+from app.integrations.youtube import YouTubeClient
 from app.models import User, UserRole
 from app.repositories import UserRepository
 from app.services.ai_insights import LLMClient, get_llm_client
@@ -23,6 +27,8 @@ from app.services.alerts import AlertService
 from app.services.connections import ConnectionService
 from app.services.email import Notifier, get_notifier
 from app.services.sync import SyncService
+from app.services.watchlist import DiscoveryFetcher
+from app.services.youtube_trending import TrendingFetcher
 
 bearer_scheme = HTTPBearer(auto_error=False, description="JWT access token")
 
@@ -76,6 +82,15 @@ def get_llm() -> LLMClient | None:
 
 def get_notifier_dep() -> Notifier:
     return get_notifier(get_settings())
+
+
+def get_youtube_trending_fetcher() -> TrendingFetcher:
+    return YouTubeClient(ApiHttpClient()).fetch_trending
+
+
+def get_instagram_discovery_fetcher() -> DiscoveryFetcher:
+    graph = MetaGraphClient(ApiHttpClient())
+    return lambda viewer_id, token, username: business_discovery(graph, viewer_id, token, username)
 
 
 def get_connection_service(

@@ -10,10 +10,14 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.encryption import get_cipher
 from app.integrations.factory import default_client_factory, default_oauth_factory
+from app.integrations.http import ApiHttpClient
+from app.integrations.instagram import business_discovery
+from app.integrations.meta_common import MetaGraphClient
 from app.services.alerts import AlertService
 from app.services.connections import ConnectionService
 from app.services.email import get_notifier
 from app.services.sync import SyncService
+from app.services.watchlist import WatchlistService
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +33,14 @@ def _sync_once(db: Session) -> None:
     alerts = AlertService(db, get_notifier(settings), settings)
     report = SyncService(db, connection_service, default_client_factory, cipher, alerts).sync()
     logger.info("Scheduled sync complete", extra={"report": report.model_dump()})
+    try:
+        graph = MetaGraphClient(ApiHttpClient())
+        refreshed = WatchlistService(
+            db, connection_service, lambda viewer, token, username: business_discovery(graph, viewer, token, username)
+        ).refresh_all()
+        logger.info("Watchlist refresh complete", extra={"accounts": refreshed})
+    except Exception:
+        logger.exception("Watchlist refresh failed")
 
 
 def run_sync_job(session_factory: Callable[[], Session]) -> None:

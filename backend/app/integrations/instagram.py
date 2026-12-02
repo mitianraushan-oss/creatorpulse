@@ -1,4 +1,6 @@
 import logging
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from app.core.exceptions import PlatformAPIError, PlatformAuthError
@@ -115,3 +117,66 @@ class InstagramClient(PlatformClient):
                 extra={"media_type": media.get("media_type")},
             ),
         )
+
+
+@dataclass
+class DiscoveredPost:
+    external_id: str
+    media_type: str
+    product_type: str | None
+    caption: str | None
+    image_url: str | None
+    permalink: str | None
+    published_at: datetime
+    likes: int | None
+    comments: int | None
+    # Public play count; Instagram returns it for Reels/videos only.
+    views: int | None = None
+
+
+@dataclass
+class DiscoveredProfile:
+    external_id: str
+    username: str
+    display_name: str | None
+    avatar_url: str | None
+    follower_count: int | None
+    media_count: int | None
+    posts: list[DiscoveredPost] = field(default_factory=list)
+
+
+def business_discovery(
+    graph: MetaGraphClient, viewer_ig_id: str, token: str, username: str, media_limit: int = 12
+) -> DiscoveredProfile:
+    """Public profile + recent posts of another Business/Creator account (views only for Reels/videos)."""
+    fields = (
+        f"business_discovery.username({username}){{id,username,name,profile_picture_url,followers_count,"
+        f"media_count,media.limit({media_limit}){{{MEDIA_FIELDS},view_count}}}}"
+    )
+    data = graph.get(viewer_ig_id, token, fields=fields).get("business_discovery") or {}
+    posts = [
+        DiscoveredPost(
+            external_id=m["id"],
+            media_type=m.get("media_type", "IMAGE"),
+            product_type=m.get("media_product_type"),
+            caption=m.get("caption"),
+            image_url=m.get("thumbnail_url") or (m.get("media_url") if m.get("media_type") != "VIDEO" else None),
+            permalink=m.get("permalink"),
+            published_at=parse_meta_time(m["timestamp"]),
+            # Accounts can hide like counts; Meta then omits the field.
+            likes=as_int(m.get("like_count")),
+            comments=as_int(m.get("comments_count")),
+            views=as_int(m.get("view_count")),
+        )
+        for m in (data.get("media") or {}).get("data", [])
+        if m.get("timestamp")
+    ]
+    return DiscoveredProfile(
+        external_id=data.get("id", ""),
+        username=data.get("username", username),
+        display_name=data.get("name"),
+        avatar_url=data.get("profile_picture_url"),
+        follower_count=as_int(data.get("followers_count")),
+        media_count=as_int(data.get("media_count")),
+        posts=posts,
+    )

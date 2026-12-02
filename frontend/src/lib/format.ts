@@ -1,9 +1,17 @@
-import type { Platform } from "./types";
+import type { ContentType, Platform } from "./types";
 
 export const PLATFORM_META: Record<Platform, { label: string; color: string; icon: string }> = {
   youtube: { label: "YouTube", color: "#ff3b30", icon: "▶" },
   instagram: { label: "Instagram", color: "#d62976", icon: "◎" },
   facebook: { label: "Facebook", color: "#1877f2", icon: "f" },
+};
+
+export const CONTENT_TYPE_LABEL: Record<ContentType, string> = {
+  video: "Video",
+  short: "Short",
+  reel: "Reel",
+  post: "Post",
+  story: "Story",
 };
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });

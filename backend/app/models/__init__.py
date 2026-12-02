@@ -2,6 +2,7 @@ from app.models.content import AIInsight, AlertEvent, MetricsSnapshot, Post
 from app.models.enums import AlertType, ConnectionStatus, ContentType, InsightType, Platform, UserRole
 from app.models.social import PlatformConnection, SocialAccount
 from app.models.user import RefreshToken, User
+from app.models.watchlist import FollowedAccount, WatchedAccount, WatchedAccountSnapshot
 
 __all__ = [
     "AIInsight",
@@ -9,6 +10,7 @@ __all__ = [
     "AlertType",
     "ConnectionStatus",
     "ContentType",
+    "FollowedAccount",
     "InsightType",
     "MetricsSnapshot",
     "Platform",
@@ -18,4 +20,6 @@ __all__ = [
     "SocialAccount",
     "User",
     "UserRole",
+    "WatchedAccount",
+    "WatchedAccountSnapshot",
 ]

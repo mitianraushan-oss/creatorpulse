@@ -59,6 +59,23 @@ def engagement_rate(likes: int, comments: int, views: int, shares: int | None = 
     return (likes + comments + (shares or 0)) / views
 
 
+def viral_score(
+    views: int, creator_average_views: float | None, engagement_pct: float | None, growth: float | None
+) -> int:
+    """0-100 momentum score for a post within a time window.
+
+    Weighted blend of velocity relative to the creator's other active posts (50%, saturating at 3x),
+    engagement rate (30%, saturating at 10%) and period growth (20%, saturating at +100%).
+    """
+    if views <= 0:
+        return 0
+    relative = views / creator_average_views if creator_average_views else 1.0
+    velocity = min(relative / 3, 1.0)
+    engagement = min(max(engagement_pct or 0.0, 0.0) / 10, 1.0)
+    momentum = min(max(growth or 0.0, 0.0) / 100, 1.0)
+    return round(100 * (0.5 * velocity + 0.3 * engagement + 0.2 * momentum))
+
+
 def predict_views(points: Sequence[tuple[float, int]], horizons_hours: Iterable[float]) -> dict[float, int]:
     """Project views with a logarithmic decay model ``v(t) = a + b * ln(1 + t)``.
 
