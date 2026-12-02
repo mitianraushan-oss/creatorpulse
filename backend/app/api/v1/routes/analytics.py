@@ -4,7 +4,13 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_llm, require_creator, require_viewer
+from app.api.deps import (
+    get_connection_service,
+    get_llm,
+    get_youtube_trending_fetcher,
+    require_creator,
+    require_viewer,
+)
 from app.core.exceptions import NotFoundError
 from app.db.session import get_db
 from app.models import AIInsight, AlertEvent, ContentType, InsightType, Platform, Post, User
@@ -15,15 +21,23 @@ from app.schemas import (
     DashboardOverview,
     GenerateInsightsRequest,
     InsightRead,
+    LeaderboardResponse,
+    LeaderboardSort,
     PostDetail,
     PostRead,
     SnapshotRead,
+    TrendingCategory,
+    TrendingRegion,
     TrendRange,
     TrendSeries,
+    YouTubeTrendingResponse,
 )
 from app.services.ai_insights import AIInsightsService, LLMClient
 from app.services.analytics import RANGE_CONFIG
+from app.services.connections import ConnectionService
 from app.services.dashboard import DashboardService
+from app.services.leaderboard import LeaderboardService
+from app.services.youtube_trending import TrendingFetcher, YouTubeTrendingService
 
 dashboard_router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 posts_router = APIRouter(prefix="/posts", tags=["posts"])
@@ -52,6 +66,34 @@ def trends(
 @dashboard_router.get("/creator-score", response_model=CreatorScoreRead)
 def creator_score(user: User = Depends(require_viewer), db: Session = Depends(get_db)) -> CreatorScoreRead:
     return DashboardService(db).creator_score(user)
+
+
+@dashboard_router.get("/leaderboard", response_model=LeaderboardResponse)
+def leaderboard(
+    range: TrendRange = Query("24h", description="24h, 7d or 30d"),  # noqa: A002
+    platform: Platform | None = Query(None),
+    sort: LeaderboardSort = Query("views"),
+    limit: int = Query(25, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(require_viewer),
+    db: Session = Depends(get_db),
+) -> LeaderboardResponse:
+    """Tracked creators ranked by views gained in the range, plus trending content and insights."""
+    return LeaderboardService(db).leaderboard(user, range, platform, sort, limit, offset)
+
+
+@dashboard_router.get("/youtube-trending", response_model=YouTubeTrendingResponse)
+def youtube_trending(
+    region: TrendingRegion = Query("IN"),
+    category: TrendingCategory = Query("all"),
+    limit: int = Query(12, ge=1, le=24),
+    user: User = Depends(require_viewer),
+    db: Session = Depends(get_db),
+    connections: ConnectionService = Depends(get_connection_service),
+    fetch: TrendingFetcher = Depends(get_youtube_trending_fetcher),
+) -> YouTubeTrendingResponse:
+    """YouTube's public "most popular" chart for a region, fetched with the user's YouTube connection."""
+    return YouTubeTrendingService(db, connections, fetch).trending(user, region, category, limit)
 
 
 @posts_router.get("", response_model=list[PostRead])

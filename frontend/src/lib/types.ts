@@ -132,3 +132,166 @@ export interface Alert {
   delivered: boolean;
   triggered_at: string;
 }
+
+export type LeaderboardSort = "views" | "growth" | "engagement" | "posts";
+export type PlatformFilter = Platform | "all";
+
+export interface LeaderboardEntry {
+  rank: number;
+  account_id: string;
+  platform: Platform;
+  display_name: string;
+  handle: string | null;
+  avatar_url: string | null;
+  follower_count: number | null;
+  /** Views gained during the selected range. */
+  views: number;
+  /** Change vs. the previous period of the same length; null when there is no earlier data. */
+  growth_pct: number | null;
+  /** (likes + comments + shares) / views, as a percentage. */
+  engagement_rate: number | null;
+  /** Posts published during the selected range. */
+  posts: number;
+}
+
+export interface TrendingPost {
+  post_id: string;
+  account_id: string;
+  creator_name: string;
+  platform: Platform;
+  content_type: ContentType;
+  title: string | null;
+  thumbnail_url: string | null;
+  permalink: string | null;
+  views: number;
+  growth_pct: number | null;
+  /** 0–100 momentum score. */
+  viral_score: number;
+}
+
+export interface LeaderboardInsights {
+  top_category: {
+    content_type: ContentType;
+    platform: Platform | null;
+    views: number;
+    share_pct: number;
+    posts: number;
+  } | null;
+  fastest_growing: {
+    account_id: string;
+    creator_name: string;
+    platform: Platform;
+    growth_pct: number;
+  } | null;
+  opportunities: string[];
+  model: string;
+}
+
+export interface LeaderboardResponse {
+  range: TrendRange;
+  platform: Platform | null;
+  sort: LeaderboardSort;
+  total: number;
+  limit: number;
+  offset: number;
+  top_by_platform: Record<Platform, LeaderboardEntry | null>;
+  entries: LeaderboardEntry[];
+  trending: TrendingPost[];
+  insights: LeaderboardInsights;
+  generated_at: string;
+}
+
+export type TrendingRegion = "IN" | "US" | "GB" | "AU" | "CA" | "PK" | "LK";
+export type TrendingCategory =
+  | "all" | "sports" | "music" | "gaming" | "entertainment" | "news" | "people" | "comedy" | "howto" | "science";
+
+export interface YouTubeTrendingVideo {
+  rank: number;
+  video_id: string;
+  title: string | null;
+  channel_id: string;
+  channel_title: string;
+  channel_avatar_url: string | null;
+  thumbnail_url: string | null;
+  permalink: string | null;
+  content_type: ContentType;
+  published_at: string;
+  duration_seconds: number | null;
+  views: number;
+  likes: number;
+  comments: number;
+  /** Average views per hour since publishing. */
+  views_per_hour: number | null;
+  /** (likes + comments) / views as a %; null when the channel hides likes. */
+  engagement_rate: number | null;
+}
+
+export interface YouTubeTrendingResponse {
+  region: TrendingRegion;
+  category: TrendingCategory;
+  fetched_at: string;
+  videos: YouTubeTrendingVideo[];
+  note: string | null;
+}
+
+export type WatchedPostSort = "views" | "interactions" | "engagement" | "recent";
+
+export interface WatchedAccount {
+  id: string;
+  platform: Platform;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  profile_url: string;
+  follower_count: number | null;
+  media_count: number | null;
+  /** Followers gained over growth_window_days; null until there is history. */
+  follower_change: number | null;
+  follower_growth_pct: number | null;
+  growth_window_days: number | null;
+  /** Mean (likes + comments) / followers of recent posts, %. */
+  avg_engagement_pct: number | null;
+  /** Mean views of recent Reels/videos (photos have no public views). */
+  avg_reel_views: number | null;
+  /** Total views of Reels/videos published in the last 7 days. */
+  views_last_7d: number | null;
+  posts_last_7d: number;
+  last_synced_at: string | null;
+  last_error: string | null;
+}
+
+export interface WatchedPost {
+  id: string;
+  account_id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  format: "reel" | "video" | "carousel" | "post";
+  caption: string | null;
+  image_url: string | null;
+  permalink: string | null;
+  published_at: string;
+  /** null when the account hides like counts. */
+  likes: number | null;
+  comments: number | null;
+  /** Public play count; only Reels/videos have one. */
+  views: number | null;
+  engagement_pct: number | null;
+}
+
+export interface WatchlistResponse {
+  platform: Platform;
+  accounts: WatchedAccount[];
+  top_posts: WatchedPost[];
+  max_accounts: number;
+  /** Imported followed usernames not yet on the watchlist. */
+  following: string[];
+  following_count: number;
+  note: string | null;
+  generated_at: string;
+}
+
+export interface FollowingImportResult {
+  imported: number;
+  skipped: number;
+}

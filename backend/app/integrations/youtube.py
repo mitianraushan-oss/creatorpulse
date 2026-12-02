@@ -1,5 +1,6 @@
 import logging
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -46,6 +47,15 @@ def _int(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+@dataclass
+class TrendingVideo:
+    video_id: str
+    channel_id: str
+    channel_title: str
+    channel_avatar_url: str | None
+    content: FetchedContent
 
 
 class YouTubeClient(PlatformClient):
@@ -119,11 +129,46 @@ class YouTubeClient(PlatformClient):
                     content.metrics.retention_pct = self._fetch_retention(content, access_token)
         return results
 
-    def _to_content(self, video: dict[str, Any]) -> FetchedContent:
+    def fetch_trending(
+        self, access_token: str, region: str, category_id: str | None = None, limit: int = 12
+    ) -> list[TrendingVideo]:
+        """YouTube's public "most popular" chart for a region (2 quota units per call)."""
+        headers = self._auth(access_token)
+        params: dict[str, Any] = {
+            "part": "snippet,statistics,contentDetails",
+            "chart": "mostPopular",
+            "regionCode": region,
+            "maxResults": min(limit, 50),
+        }
+        if category_id:
+            params["videoCategoryId"] = category_id
+        videos = self.http.get_json(f"{YOUTUBE_API}/videos", params=params, headers=headers).get("items", [])
+        if not videos:
+            return []
+
+        channel_ids = sorted({v["snippet"]["channelId"] for v in videos})
+        channels = self.http.get_json(
+            f"{YOUTUBE_API}/channels", params={"part": "snippet", "id": ",".join(channel_ids)}, headers=headers
+        ).get("items", [])
+        avatars = {c["id"]: best_thumbnail(c.get("snippet", {}).get("thumbnails")) for c in channels}
+
+        return [
+            TrendingVideo(
+                video_id=v["id"],
+                channel_id=v["snippet"]["channelId"],
+                channel_title=v["snippet"].get("channelTitle") or "Unknown channel",
+                channel_avatar_url=avatars.get(v["snippet"]["channelId"]),
+                # Probing /shorts/ per video is too slow for a 24-item chart; use metadata only.
+                content=self._to_content(v, probe=False),
+            )
+            for v in videos
+        ]
+
+    def _to_content(self, video: dict[str, Any], probe: bool = True) -> FetchedContent:
         snippet = video.get("snippet", {})
         stats = video.get("statistics", {})
         duration = parse_iso8601_duration(video.get("contentDetails", {}).get("duration"))
-        is_short = self.is_short(video["id"], duration, snippet)
+        is_short = self.is_short(video["id"], duration, snippet) if probe else self.looks_like_short(duration, snippet)
         return FetchedContent(
             external_id=video["id"],
             content_type=ContentType.SHORT if is_short else ContentType.VIDEO,
@@ -140,9 +185,16 @@ class YouTubeClient(PlatformClient):
                 views=_int(stats.get("viewCount")),
                 likes=_int(stats.get("likeCount")),
                 comments=_int(stats.get("commentCount")),
-                extra={"favorites": _int(stats.get("favoriteCount"))},
+                extra={"favorites": _int(stats.get("favoriteCount")), "likes_hidden": "likeCount" not in stats},
             ),
         )
+
+    @staticmethod
+    def looks_like_short(duration: int | None, snippet: dict[str, Any]) -> bool:
+        if duration is None or duration > SHORTS_MAX_SECONDS:
+            return False
+        text = " ".join([snippet.get("title", ""), snippet.get("description", "")] + snippet.get("tags", []))
+        return duration <= 60 or "#shorts" in text.lower()
 
     def is_short(self, video_id: str, duration: int | None, snippet: dict[str, Any]) -> bool:
         if duration is not None and duration > SHORTS_MAX_SECONDS:

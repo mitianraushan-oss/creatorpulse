@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import datetime
 from typing import Any, Literal
@@ -214,6 +215,192 @@ class CreatorScoreRead(BaseModel):
     score: float | None
     platforms: dict[str, float | None]
     components: list[CreatorScoreComponent]
+
+
+# ---------- Leaderboard ----------
+LeaderboardSort = Literal["views", "growth", "engagement", "posts"]
+
+
+class LeaderboardEntry(BaseModel):
+    rank: int = Field(description="Position by views within the selected platform filter and range.")
+    account_id: uuid.UUID
+    platform: Platform
+    display_name: str
+    handle: str | None
+    avatar_url: str | None
+    follower_count: int | None
+    views: int = Field(description="Views gained during the selected range.")
+    growth_pct: float | None = Field(description="Views vs. the previous period of the same length.")
+    engagement_rate: float | None = Field(description="(likes + comments + shares) / views in range, as a %.")
+    posts: int = Field(description="Posts published during the selected range.")
+
+
+class TrendingPost(BaseModel):
+    post_id: uuid.UUID
+    account_id: uuid.UUID
+    creator_name: str
+    platform: Platform
+    content_type: ContentType
+    title: str | None
+    thumbnail_url: str | None
+    permalink: str | None
+    views: int = Field(description="Views gained during the selected range.")
+    growth_pct: float | None
+    viral_score: int = Field(ge=0, le=100)
+
+
+class CategoryInsight(BaseModel):
+    content_type: ContentType
+    platform: Platform | None
+    views: int
+    share_pct: float
+    posts: int
+
+
+class FastestGrowingInsight(BaseModel):
+    account_id: uuid.UUID
+    creator_name: str
+    platform: Platform
+    growth_pct: float
+
+
+class LeaderboardInsights(BaseModel):
+    top_category: CategoryInsight | None
+    fastest_growing: FastestGrowingInsight | None
+    opportunities: list[str]
+    model: str = "heuristic"
+
+
+class LeaderboardResponse(BaseModel):
+    range: TrendRange
+    platform: Platform | None
+    sort: LeaderboardSort
+    total: int
+    limit: int
+    offset: int
+    top_by_platform: dict[str, LeaderboardEntry | None]
+    entries: list[LeaderboardEntry]
+    trending: list[TrendingPost]
+    insights: LeaderboardInsights
+    generated_at: datetime
+
+
+# ---------- YouTube trending ----------
+TrendingRegion = Literal["IN", "US", "GB", "AU", "CA", "PK", "LK"]
+TrendingCategory = Literal[
+    "all", "sports", "music", "gaming", "entertainment", "news", "people", "comedy", "howto", "science"
+]
+
+
+class YouTubeTrendingVideo(BaseModel):
+    rank: int
+    video_id: str
+    title: str | None
+    channel_id: str
+    channel_title: str
+    channel_avatar_url: str | None
+    thumbnail_url: str | None
+    permalink: str | None
+    content_type: ContentType
+    published_at: datetime
+    duration_seconds: int | None
+    views: int
+    likes: int
+    comments: int
+    views_per_hour: float | None = Field(description="Average views per hour since publishing.")
+    engagement_rate: float | None = Field(description="(likes + comments) / views, as a %.")
+
+
+class YouTubeTrendingResponse(BaseModel):
+    region: TrendingRegion
+    category: TrendingCategory
+    fetched_at: datetime
+    videos: list[YouTubeTrendingVideo]
+    note: str | None = None
+
+
+# ---------- Watchlist (benchmark other creators) ----------
+_IG_USERNAME = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+WatchedPostSort = Literal["views", "interactions", "engagement", "recent"]
+
+
+def normalize_instagram_username(value: str) -> str | None:
+    """Accept a username, @username or profile URL; return the lowercase username or None if invalid."""
+    value = value.strip()
+    match = re.search(r"instagram\.com/(?:_u/)?([^/?#]+)", value, re.IGNORECASE)
+    if match:
+        value = match.group(1)
+    value = value.lstrip("@").strip().lower()
+    return value if _IG_USERNAME.match(value) else None
+
+
+class WatchlistAddRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=200, description="Username, @username or profile URL.")
+
+    @field_validator("username")
+    @classmethod
+    def _normalize(cls, value: str) -> str:
+        normalized = normalize_instagram_username(value)
+        if normalized is None:
+            raise ValueError("Enter a valid Instagram username (letters, numbers, '.' and '_').")
+        return normalized
+
+
+class FollowingImportRequest(BaseModel):
+    usernames: list[str] = Field(max_length=10_000, description="Usernames or profile URLs; invalid ones are skipped.")
+
+
+class FollowingImportResult(BaseModel):
+    imported: int
+    skipped: int
+
+
+class WatchedAccountRead(BaseModel):
+    id: uuid.UUID
+    platform: Platform
+    username: str
+    display_name: str | None
+    avatar_url: str | None
+    profile_url: str
+    follower_count: int | None
+    media_count: int | None
+    follower_change: int | None = Field(description="Followers gained over growth_window_days.")
+    follower_growth_pct: float | None
+    growth_window_days: float | None
+    avg_engagement_pct: float | None = Field(description="Mean (likes + comments) / followers of recent posts, %.")
+    avg_reel_views: int | None = Field(description="Mean views of recent Reels/videos.")
+    views_last_7d: int | None = Field(description="Total views of Reels/videos published in the last 7 days.")
+    posts_last_7d: int
+    last_synced_at: datetime | None
+    last_error: str | None
+
+
+class WatchedPostRead(BaseModel):
+    id: str
+    account_id: uuid.UUID
+    username: str
+    display_name: str | None
+    avatar_url: str | None
+    format: Literal["reel", "video", "carousel", "post"]
+    caption: str | None
+    image_url: str | None
+    permalink: str | None
+    published_at: datetime
+    likes: int | None
+    comments: int | None
+    views: int | None = Field(description="Public play count; only Reels/videos have one.")
+    engagement_pct: float | None = Field(description="(likes + comments) / followers, %.")
+
+
+class WatchlistResponse(BaseModel):
+    platform: Platform
+    accounts: list[WatchedAccountRead]
+    top_posts: list[WatchedPostRead]
+    max_accounts: int
+    following: list[str] = Field(description="Imported followed usernames not yet on the watchlist.")
+    following_count: int
+    note: str | None = None
+    generated_at: datetime
 
 
 # ---------- AI insights & alerts ----------

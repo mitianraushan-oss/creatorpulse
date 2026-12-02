@@ -9,6 +9,7 @@ from app.services.analytics import (
     predict_views,
     views_at_age,
     views_per_hour,
+    viral_score,
 )
 from app.services.creator_score import ScoreInputs, aggregate_scores, calculate_creator_score
 
@@ -109,3 +110,12 @@ def test_aggregate_scores_weights_recent_posts_more():
     recent_bad = aggregate_scores([(30, NOW), (90, NOW - timedelta(days=60))], NOW)
     assert recent_good > 80 > 40 > recent_bad
     assert aggregate_scores([], NOW) is None
+
+
+def test_viral_score_blends_velocity_engagement_and_growth():
+    assert viral_score(0, 100, 50, 500) == 0
+    # 3x the creator's average, 10% engagement and +100% growth saturate every component.
+    assert viral_score(300, 100, 10, 100) == 100
+    # Average velocity (1/3 of the cap), 5% engagement, shrinking views.
+    assert viral_score(100, 100, 5, -20) == 32
+    assert viral_score(100, None, None, None) == 17

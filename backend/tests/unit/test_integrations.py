@@ -159,3 +159,65 @@ def test_facebook_reels_and_posts_metrics():
     assert reel.duration_seconds == 31
     assert (post.metrics.views, post.metrics.likes, post.metrics.comments, post.metrics.shares) == (1200, 33, 5, 2)
     assert post.title == "Hello"
+
+
+def test_youtube_fetch_trending_parses_chart_and_channel_avatars():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET", "trending must not probe /shorts/"
+        seen.append(request.url)
+        if request.url.path.endswith("/videos"):
+            return httpx.Response(200, json={"items": [{
+                "id": "t1",
+                "snippet": {"channelId": "UCx", "channelTitle": "Cricket TV", "publishedAt": "2026-12-01T10:00:00Z",
+                            "title": "Final highlights", "thumbnails": {"high": {"url": "https://i/t1.jpg"}}},
+                "statistics": {"viewCount": "500000", "likeCount": "20000", "commentCount": "900"},
+                "contentDetails": {"duration": "PT12M"},
+            }, {
+                "id": "s1",
+                "snippet": {"channelId": "UCx", "channelTitle": "Cricket TV", "publishedAt": "2026-12-01T11:00:00Z",
+                            "title": "Last ball"},
+                "statistics": {"viewCount": "90000"},
+                "contentDetails": {"duration": "PT40S"},
+            }]})
+        return httpx.Response(200, json={"items": [
+            {"id": "UCx", "snippet": {"thumbnails": {"default": {"url": "https://i/avatar.jpg"}}}}]})
+
+    videos = YouTubeClient(make_http(handler)).fetch_trending("token", "IN", "17", 12)
+    assert seen[0].params["chart"] == "mostPopular"
+    assert (seen[0].params["regionCode"], seen[0].params["videoCategoryId"]) == ("IN", "17")
+    assert seen[1].params["id"] == "UCx"
+    video, short = videos
+    assert (video.channel_title, video.channel_avatar_url) == ("Cricket TV", "https://i/avatar.jpg")
+    assert video.content.content_type == ContentType.VIDEO
+    assert video.content.metrics.views == 500_000
+    assert short.content.content_type == ContentType.SHORT
+    assert short.content.metrics.extra["likes_hidden"] is True
+
+
+def test_instagram_business_discovery_parses_public_profile():
+    from app.integrations.instagram import business_discovery
+    from app.integrations.meta_common import MetaGraphClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/17840000")
+        assert "business_discovery.username(icc)" in request.url.params["fields"]
+        return httpx.Response(200, json={"business_discovery": {
+            "id": "999", "username": "icc", "name": "ICC", "profile_picture_url": "https://p/icc.jpg",
+            "followers_count": 32_000_000, "media_count": 67_000,
+            "media": {"data": [
+                {"id": "r1", "media_type": "VIDEO", "media_product_type": "REELS", "thumbnail_url": "https://p/r1.jpg",
+                 "media_url": "https://v/r1.mp4", "timestamp": "2026-12-01T10:00:00+0000", "like_count": 50_000,
+                 "comments_count": 300, "view_count": 2_100_000},
+                {"id": "p1", "media_type": "IMAGE", "media_url": "https://p/p1.jpg",
+                 "timestamp": "2026-12-01T09:00:00+0000", "comments_count": 12},
+            ]},
+        }})
+
+    profile = business_discovery(MetaGraphClient(make_http(handler), "v21.0"), "17840000", "token", "icc")
+    assert (profile.username, profile.follower_count, profile.avatar_url) == ("icc", 32_000_000, "https://p/icc.jpg")
+    reel, photo = profile.posts
+    assert (reel.product_type, reel.image_url, reel.likes) == ("REELS", "https://p/r1.jpg", 50_000)
+    assert reel.views == 2_100_000
+    assert (photo.image_url, photo.likes, photo.comments, photo.views) == ("https://p/p1.jpg", None, 12, None)
